@@ -31,6 +31,12 @@ const COLLECTION_CANDIDATES = [
 
 const COMPRESSED_COLLECTION = 'collection.anki21b';
 
+/**
+ * Prefix for directories this library creates inside the cache dir.
+ * Used both when extracting and by {@link clearCache} to find stragglers.
+ */
+const EXTRACT_DIR_PREFIX = 'anki-reader-';
+
 export class UnsupportedCollectionError extends Error {
   constructor(message: string) {
     super(message);
@@ -69,41 +75,55 @@ export class AnkiPackage {
 
     const baseName = apkgPath.split(/[/\\]/).pop() ?? 'deck';
     const extractDir =
-      options.extractDir ?? fs.join(fs.cacheDir, `anki-reader-${baseName}`);
+      options.extractDir ??
+      fs.join(fs.cacheDir, `${EXTRACT_DIR_PREFIX}${baseName}`);
+    const cleanupOnClose = options.cleanupOnClose ?? true;
 
-    await zip.unzip(apkgPath, extractDir);
+    // Self-heal: remove anything left over from a previous run (e.g. an
+    // extraction orphaned by a crash or force-quit) so we always start from
+    // a clean directory.
+    await fs.remove(extractDir);
 
-    let collectionPath: string | null = null;
-    for (const candidate of COLLECTION_CANDIDATES) {
-      const p = fs.join(extractDir, candidate);
-      if (await fs.exists(p)) {
-        collectionPath = p;
-        break;
+    try {
+      await zip.unzip(apkgPath, extractDir);
+
+      let collectionPath: string | null = null;
+      for (const candidate of COLLECTION_CANDIDATES) {
+        const p = fs.join(extractDir, candidate);
+        if (await fs.exists(p)) {
+          collectionPath = p;
+          break;
+        }
       }
-    }
 
-    if (!collectionPath) {
-      const compressed = fs.join(extractDir, COMPRESSED_COLLECTION);
-      if (await fs.exists(compressed)) {
-        throw new UnsupportedCollectionError(
-          'This .apkg uses the newer zstd-compressed collection.anki21b ' +
-            'format, which is not supported. Re-export the deck from Anki ' +
-            'with "Support older Anki versions" enabled, or open it once in ' +
-            'a recent Anki desktop and re-export.'
+      if (!collectionPath) {
+        const compressed = fs.join(extractDir, COMPRESSED_COLLECTION);
+        if (await fs.exists(compressed)) {
+          throw new UnsupportedCollectionError(
+            'This .apkg uses the newer zstd-compressed collection.anki21b ' +
+              'format, which is not supported. Re-export the deck from Anki ' +
+              'with "Support older Anki versions" enabled, or open it once in ' +
+              'a recent Anki desktop and re-export.'
+          );
+        }
+        throw new Error(
+          'No Anki collection database found inside the package.'
         );
       }
-      throw new Error(
-        'No Anki collection database found inside the package.'
-      );
-    }
 
-    const db = await sqlite.open(collectionPath);
-    return new AnkiPackage(
-      db,
-      adapters,
-      extractDir,
-      options.cleanupOnClose ?? true
-    );
+      const db = await sqlite.open(collectionPath);
+      return new AnkiPackage(db, adapters, extractDir, cleanupOnClose);
+    } catch (err) {
+      // If anything failed after we started extracting, don't leave files
+      // behind — clean up before propagating the error (unless the caller
+      // explicitly asked to keep the extraction).
+      if (cleanupOnClose) {
+        await fs.remove(extractDir).catch(() => {
+          /* best-effort cleanup; surface the original error */
+        });
+      }
+      throw err;
+    }
   }
 
   /** Return all note types (models) in the collection. */
@@ -277,4 +297,38 @@ export async function openApkg(
   options: OpenOptions = {}
 ): Promise<AnkiPackage> {
   return AnkiPackage._create(adapters, apkgPath, options);
+}
+
+/**
+ * Remove any leftover extraction directories this library created in the
+ * cache directory (e.g. orphaned by a crash before `close()` ran).
+ *
+ * This is best-effort housekeeping. It is safe to call at app startup.
+ * Requires the fs adapter to implement the optional `listDir` method;
+ * if it doesn't, this resolves without doing anything.
+ *
+ * @returns The number of directories removed.
+ */
+export async function clearCache(adapters: Adapters): Promise<number> {
+  const { fs } = adapters;
+  if (!fs.listDir) return 0;
+
+  let entries: string[];
+  try {
+    entries = await fs.listDir(fs.cacheDir);
+  } catch {
+    return 0;
+  }
+
+  let removed = 0;
+  for (const name of entries) {
+    if (!name.startsWith(EXTRACT_DIR_PREFIX)) continue;
+    try {
+      await fs.remove(fs.join(fs.cacheDir, name));
+      removed++;
+    } catch {
+      /* best-effort; skip entries we can't remove */
+    }
+  }
+  return removed;
 }

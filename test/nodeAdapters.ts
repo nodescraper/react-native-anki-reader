@@ -26,6 +26,7 @@ export const nodeFs: FsAdapter = {
   },
   join: (...segments) => path.join(...segments),
   cacheDir: os.tmpdir(),
+  listDir: (p) => fsp.readdir(p),
 };
 
 export const nodeZip: ZipAdapter = {

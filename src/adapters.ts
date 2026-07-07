@@ -84,6 +84,13 @@ export interface FsAdapter {
   join(...segments: string[]): string;
   /** A writable temp/cache directory to unzip into. */
   cacheDir: string;
+  /**
+   * Optional. List the entry names (not full paths) directly inside a
+   * directory. Only required if you want {@link clearCache} to remove
+   * straggler extractions left by crashes. React-native-fs users can
+   * implement it with `RNFS.readDir`.
+   */
+  listDir?(path: string): Promise<string[]>;
 }
 
 /** The full set of adapters the reader needs. */

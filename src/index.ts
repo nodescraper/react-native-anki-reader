@@ -1,4 +1,4 @@
-export { openApkg, AnkiPackage, UnsupportedCollectionError } from './AnkiPackage';
+export { openApkg, clearCache, AnkiPackage, UnsupportedCollectionError } from './AnkiPackage';
 
 export type {
   Adapters,

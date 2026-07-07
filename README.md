@@ -57,6 +57,8 @@ export const ankiAdapters: Adapters = {
     },
     join: (...segments) => segments.join('/'),
     cacheDir: RNFS.CachesDirectoryPath,
+    // Optional — only needed if you want clearCache() to remove stragglers.
+    listDir: async (p) => (await RNFS.readDir(p)).map((e) => e.name),
   },
 };
 ```
@@ -94,9 +96,43 @@ const pkg = await openApkg(ankiAdapters, path, { cleanupOnClose: false });
 const audioPath = await pkg.resolveMediaPath('hello.mp3'); // absolute path on disk
 ```
 
+## Temporary files & cleanup
+
+Reading a deck requires unzipping it to disk first. This library treats that
+extraction as temporary:
+
+- It extracts into your fs adapter's `cacheDir` (on iOS/Android the OS
+  automatically reclaims this directory under storage pressure).
+- `close()` deletes the extraction (unless you passed `cleanupOnClose: false`).
+- **Always call `close()` in a `finally` block** so cleanup runs even if
+  reading throws:
+
+  ```ts
+  const pkg = await openApkg(ankiAdapters, path);
+  try {
+    /* read */
+  } finally {
+    await pkg.close();
+  }
+  ```
+
+- **Self-healing:** `openApkg` removes any leftover extraction for the same
+  deck before extracting fresh, and if opening fails partway it cleans up
+  after itself. So a previous crash won't leave a growing pile of files.
+- **`clearCache(adapters)`** removes any straggler extractions this library
+  created. Safe to call at app startup as belt-and-suspenders housekeeping
+  (requires the optional `listDir` fs method):
+
+  ```ts
+  import { clearCache } from 'react-native-anki-reader';
+  await clearCache(ankiAdapters); // e.g. on app launch
+  ```
+
 ## API
 
 `openApkg(adapters, apkgPath, options?)` → `Promise<AnkiPackage>`
+
+`clearCache(adapters)` → `Promise<number>` — remove straggler extractions; returns how many were removed.
 
 The `AnkiPackage` instance exposes:
 

@@ -9,7 +9,7 @@ const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as {
   DatabaseSync: typeof import('node:sqlite').DatabaseSync;
 };
 
-import { openApkg, splitFields, splitTags, FIELD_SEPARATOR } from '../src';
+import { openApkg, clearCache, splitFields, splitTags, FIELD_SEPARATOR } from '../src';
 import { nodeAdapters } from './nodeAdapters';
 
 const FS = FIELD_SEPARATOR;
@@ -203,5 +203,59 @@ describe('openApkg end-to-end', () => {
     expect(fs.existsSync(extractDir)).toBe(true);
     await pkg.close();
     expect(fs.existsSync(extractDir)).toBe(false);
+  });
+
+  it('self-heals: removes a stale extract dir before extracting', async () => {
+    const extractDir = path.join(workDir, 'stale-test');
+    // Simulate an orphaned extraction from a previous crashed run.
+    fs.mkdirSync(extractDir, { recursive: true });
+    fs.writeFileSync(path.join(extractDir, 'garbage.txt'), 'leftover');
+
+    const pkg = await openApkg(nodeAdapters, apkgPath, {
+      extractDir,
+      cleanupOnClose: false,
+    });
+    // The stale garbage file should be gone; a fresh extraction is in place.
+    expect(fs.existsSync(path.join(extractDir, 'garbage.txt'))).toBe(false);
+    expect(fs.existsSync(path.join(extractDir, 'collection.anki21'))).toBe(true);
+    await pkg.close();
+    // cleanupOnClose:false, so the fresh extraction remains.
+    expect(fs.existsSync(extractDir)).toBe(true);
+    fs.rmSync(extractDir, { recursive: true, force: true });
+  });
+
+  it('cleans up extraction if opening fails', async () => {
+    // Point at a non-.apkg file so unzip/collection lookup fails.
+    const badFile = path.join(workDir, 'not-a-deck.txt');
+    fs.writeFileSync(badFile, 'this is not a zip');
+    const extractDir = path.join(workDir, 'fail-cleanup-test');
+
+    await expect(
+      openApkg(nodeAdapters, badFile, { extractDir })
+    ).rejects.toBeTruthy();
+    // No files should be left behind after a failed open.
+    expect(fs.existsSync(extractDir)).toBe(false);
+  });
+
+  it('clearCache removes only our straggler dirs', async () => {
+    // Build a fake cache dir with a mix of our dirs and unrelated ones.
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'anki-cache-'));
+    fs.mkdirSync(path.join(cacheDir, 'anki-reader-deck1'));
+    fs.mkdirSync(path.join(cacheDir, 'anki-reader-deck2'));
+    fs.mkdirSync(path.join(cacheDir, 'something-else'));
+    fs.writeFileSync(path.join(cacheDir, 'a-file'), 'x');
+
+    const scopedAdapters = {
+      ...nodeAdapters,
+      fs: { ...nodeAdapters.fs, cacheDir },
+    };
+    const removed = await clearCache(scopedAdapters);
+
+    expect(removed).toBe(2);
+    expect(fs.existsSync(path.join(cacheDir, 'anki-reader-deck1'))).toBe(false);
+    expect(fs.existsSync(path.join(cacheDir, 'something-else'))).toBe(true);
+    expect(fs.existsSync(path.join(cacheDir, 'a-file'))).toBe(true);
+
+    fs.rmSync(cacheDir, { recursive: true, force: true });
   });
 });
