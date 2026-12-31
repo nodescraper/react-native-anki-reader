@@ -49,6 +49,7 @@ var COLLECTION_CANDIDATES = [
   "collection.anki2"
 ];
 var COMPRESSED_COLLECTION = "collection.anki21b";
+var EXTRACT_DIR_PREFIX = "anki-reader-";
 var UnsupportedCollectionError = class extends Error {
   constructor(message) {
     super(message);
@@ -71,34 +72,39 @@ var AnkiPackage = class _AnkiPackage {
       throw new Error(`Anki package not found: ${apkgPath}`);
     }
     const baseName = apkgPath.split(/[/\\]/).pop() ?? "deck";
-    const extractDir = options.extractDir ?? fs.join(fs.cacheDir, `anki-reader-${baseName}`);
-    await zip.unzip(apkgPath, extractDir);
-    let collectionPath = null;
-    for (const candidate of COLLECTION_CANDIDATES) {
-      const p = fs.join(extractDir, candidate);
-      if (await fs.exists(p)) {
-        collectionPath = p;
-        break;
+    const extractDir = options.extractDir ?? fs.join(fs.cacheDir, `${EXTRACT_DIR_PREFIX}${baseName}`);
+    const cleanupOnClose = options.cleanupOnClose ?? true;
+    await fs.remove(extractDir);
+    try {
+      await zip.unzip(apkgPath, extractDir);
+      let collectionPath = null;
+      for (const candidate of COLLECTION_CANDIDATES) {
+        const p = fs.join(extractDir, candidate);
+        if (await fs.exists(p)) {
+          collectionPath = p;
+          break;
+        }
       }
-    }
-    if (!collectionPath) {
-      const compressed = fs.join(extractDir, COMPRESSED_COLLECTION);
-      if (await fs.exists(compressed)) {
-        throw new UnsupportedCollectionError(
-          'This .apkg uses the newer zstd-compressed collection.anki21b format, which is not supported. Re-export the deck from Anki with "Support older Anki versions" enabled, or open it once in a recent Anki desktop and re-export.'
+      if (!collectionPath) {
+        const compressed = fs.join(extractDir, COMPRESSED_COLLECTION);
+        if (await fs.exists(compressed)) {
+          throw new UnsupportedCollectionError(
+            'This .apkg uses the newer zstd-compressed collection.anki21b format, which is not supported. Re-export the deck from Anki with "Support older Anki versions" enabled, or open it once in a recent Anki desktop and re-export.'
+          );
+        }
+        throw new Error(
+          "No Anki collection database found inside the package."
         );
       }
-      throw new Error(
-        "No Anki collection database found inside the package."
-      );
+      const db = await sqlite.open(collectionPath);
+      return new _AnkiPackage(db, adapters, extractDir, cleanupOnClose);
+    } catch (err) {
+      if (cleanupOnClose) {
+        await fs.remove(extractDir).catch(() => {
+        });
+      }
+      throw err;
     }
-    const db = await sqlite.open(collectionPath);
-    return new _AnkiPackage(
-      db,
-      adapters,
-      extractDir,
-      options.cleanupOnClose ?? true
-    );
   }
   /** Return all note types (models) in the collection. */
   async getModels() {
@@ -242,7 +248,27 @@ function emptyModel(id) {
 async function openApkg(adapters, apkgPath, options = {}) {
   return AnkiPackage._create(adapters, apkgPath, options);
 }
+async function clearCache(adapters) {
+  const { fs } = adapters;
+  if (!fs.listDir) return 0;
+  let entries;
+  try {
+    entries = await fs.listDir(fs.cacheDir);
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const name of entries) {
+    if (!name.startsWith(EXTRACT_DIR_PREFIX)) continue;
+    try {
+      await fs.remove(fs.join(fs.cacheDir, name));
+      removed++;
+    } catch {
+    }
+  }
+  return removed;
+}
 
-export { AnkiPackage, FIELD_SEPARATOR, UnsupportedCollectionError, mapFieldsByName, openApkg, parseDecksJson, parseModelsJson, splitFields, splitTags };
+export { AnkiPackage, FIELD_SEPARATOR, UnsupportedCollectionError, clearCache, mapFieldsByName, openApkg, parseDecksJson, parseModelsJson, splitFields, splitTags };
 //# sourceMappingURL=index.mjs.map
 //# sourceMappingURL=index.mjs.map

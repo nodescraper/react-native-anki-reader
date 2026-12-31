@@ -79,6 +79,13 @@ interface FsAdapter {
     join(...segments: string[]): string;
     /** A writable temp/cache directory to unzip into. */
     cacheDir: string;
+    /**
+     * Optional. List the entry names (not full paths) directly inside a
+     * directory. Only required if you want {@link clearCache} to remove
+     * straggler extractions left by crashes. React-native-fs users can
+     * implement it with `RNFS.readDir`.
+     */
+    listDir?(path: string): Promise<string[]>;
 }
 /** The full set of adapters the reader needs. */
 interface Adapters {
@@ -257,6 +264,17 @@ declare class AnkiPackage {
  * @param apkgPath Absolute path to the .apkg file.
  */
 declare function openApkg(adapters: Adapters, apkgPath: string, options?: OpenOptions): Promise<AnkiPackage>;
+/**
+ * Remove any leftover extraction directories this library created in the
+ * cache directory (e.g. orphaned by a crash before `close()` ran).
+ *
+ * This is best-effort housekeeping. It is safe to call at app startup.
+ * Requires the fs adapter to implement the optional `listDir` method;
+ * if it doesn't, this resolves without doing anything.
+ *
+ * @returns The number of directories removed.
+ */
+declare function clearCache(adapters: Adapters): Promise<number>;
 
 /**
  * Anki separates the fields of a note within a single string using the
@@ -284,4 +302,4 @@ declare function parseDecksJson(decksJson: string): AnkiDeck[];
  */
 declare function mapFieldsByName(fieldValues: string[], model: AnkiModel | undefined): Record<string, string>;
 
-export { type Adapters, type AnkiCard, type AnkiDeck, type AnkiField, type AnkiModel, type AnkiNote, AnkiPackage, type AnkiTemplate, FIELD_SEPARATOR, type FsAdapter, type MediaMap, type OpenOptions, type ResolvedCard, type SqlDatabase, type SqlRow, type SqliteAdapter, UnsupportedCollectionError, type ZipAdapter, mapFieldsByName, openApkg, parseDecksJson, parseModelsJson, splitFields, splitTags };
+export { type Adapters, type AnkiCard, type AnkiDeck, type AnkiField, type AnkiModel, type AnkiNote, AnkiPackage, type AnkiTemplate, FIELD_SEPARATOR, type FsAdapter, type MediaMap, type OpenOptions, type ResolvedCard, type SqlDatabase, type SqlRow, type SqliteAdapter, UnsupportedCollectionError, type ZipAdapter, clearCache, mapFieldsByName, openApkg, parseDecksJson, parseModelsJson, splitFields, splitTags };
